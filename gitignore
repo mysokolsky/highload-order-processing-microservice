@@ -1,0 +1,44 @@
+# Игнорируем бинарные файлы
+server
+generator
+demo-service
+
+# Игнорируем временные файлы Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Игнорируем директории зависимостей
+vendor/
+
+# Игнорируем IDE файлы
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Игнорируем файлы операционной системы
+.DS_Store
+Thumbs.db
+
+# Игнорируем логи
+*.log
+
+# Игнорируем переменные окружения (если есть секреты)
+.env.local
+.env.production
+.env.staging
+
+# Игнорируем Docker volumes
+volumes/
+
+# Игнорируем бекапы базы данных
+backup_*.sql
+
+# Игнорируем временные файлы миграций
+migrate.tmp

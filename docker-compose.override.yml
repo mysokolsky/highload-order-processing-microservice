@@ -1,0 +1,18 @@
+version: "3.9"
+
+services:
+  generator:
+    build:
+      context: .
+    container_name: generator-container
+    command: ["./generator"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: kafka:9092
+    restart: "no"
+    tty: true
+    stdin_open: true

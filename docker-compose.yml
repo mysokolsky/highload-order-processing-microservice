@@ -1,0 +1,144 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:15
+    container_name: postgres-container
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    image: migrate/migrate:v4.15.2
+    container_name: migrate-container
+    volumes:
+      - ${MIGRATIONS_DIR}:/migrations
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    command: [
+      "-path=/migrations",
+      "-database=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:${POSTGRES_PORT}/${POSTGRES_DB}?sslmode=${SSL_MODE}&TimeZone=${LOCAL_TIMEZONE}",
+      "up"
+    ]
+
+  kafka:
+    image: bitnami/kafka:3.8.0
+    container_name: kafka-container
+    environment:
+      - KAFKA_ENABLE_KRAFT=yes
+      - KAFKA_CFG_NODE_ID=1
+      - KAFKA_CFG_BROKER_ID=1
+      - KAFKA_CFG_PROCESS_ROLES=broker,controller
+      - KAFKA_CFG_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_CFG_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
+      - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_CFG_CONTROLLER_QUORUM_VOTERS=1@kafka:9093
+      - KAFKA_KRAFT_CLUSTER_ID=abcdefghijklmnopqrstuv
+      - ALLOW_PLAINTEXT_LISTENER=yes
+    volumes:
+      - kafka_data:/bitnami/kafka
+    ports:
+      - "9092:9092"   # проброс порта наружу
+    healthcheck:
+      test: ["CMD", "bash", "-c", "/opt/bitnami/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+
+
+  # # Используем Kafka в KRaft режиме без Zookeeper
+  # kafka:
+  #   image: bitnami/kafka:3.8.0
+  #   container_name: kafka-container
+  #   environment:
+  #     - KAFKA_ENABLE_KRAFT=yes
+  #     - KAFKA_CFG_NODE_ID=1   
+  #     - KAFKA_CFG_PROCESS_ROLES=broker,controller
+  #     - KAFKA_CFG_CONTROLLER_LISTENER_NAMES=CONTROLLER
+  #     - KAFKA_CFG_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
+  #     - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+  #     - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+  #     - KAFKA_CFG_BROKER_ID=1
+  #     - KAFKA_CFG_CONTROLLER_QUORUM_VOTERS=1@kafka:9093
+  #     - ALLOW_PLAINTEXT_LISTENER=yes
+  #     - KAFKA_KRAFT_CLUSTER_ID=abcdefghijklmnopqrstuv
+  #     # Настройки топиков по умолчанию
+  #     - KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE=true
+  #     - KAFKA_CFG_NUM_PARTITIONS=3
+  #     - KAFKA_CFG_DEFAULT_REPLICATION_FACTOR=1
+  #   ports:
+  #     - "9092:9092"
+  #   volumes:
+  #     - kafka_data:/bitnami/kafka
+  #   restart: unless-stopped
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+
+  # Kafka UI для удобства разработки
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui-container
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    ports:
+      - "8080:8080"
+    depends_on:
+      - kafka
+    restart: unless-stopped
+
+  # Основное приложение
+  server:
+    build: .
+    container_name: my-server-container
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+    environment:
+      # Переопределяем переменные для работы в контейнере
+      POSTGRES_HOST: postgres
+      DB_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:${POSTGRES_PORT}/${POSTGRES_DB}?sslmode=${SSL_MODE}&TimeZone=${LOCAL_TIMEZONE}"
+      KAFKA_BROKERS: "kafka:9092"
+      KAFKA_TOPIC: "${KAFKA_TOPIC}"
+      KAFKA_GROUP_ID: "${KAFKA_GROUP_ID}"
+      CACHE_SIZE: "${CACHE_SIZE}"
+      APP_PORT: "${APP_PORT}"
+      DEV_MODE: "${DEV_MODE}"
+      LOG_LEVEL: "${LOG_LEVEL}"
+    ports:
+      - "${APP_PORT}:8081"
+    restart: "no"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8081/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    tty: true
+    stdin_open: true
+# Определяем named volumes для постоянного хранения данных
+volumes:
+  postgres_data:
+    driver: local
+  kafka_data:
+    driver: local
