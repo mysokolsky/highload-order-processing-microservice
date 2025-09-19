@@ -11,11 +11,11 @@ import (
 
 // Consumer представляет Kafka consumer
 type Consumer struct {
-	reader      *kafka.Reader
-	orderChan   chan []byte
-	errorChan   chan error
-	stopChan    chan struct{}
-	stopped     bool
+	reader    *kafka.Reader
+	orderChan chan []byte
+	errorChan chan error
+	stopChan  chan struct{}
+	stopped   bool
 }
 
 // ConsumerConfig конфигурация consumer'а
@@ -36,7 +36,7 @@ func NewConsumer(config ConsumerConfig) *Consumer {
 		MinBytes: config.MinBytes,
 		MaxBytes: config.MaxBytes,
 		// Настройки для надежности
-		CommitInterval: time.Second,     // Коммитим оффсеты каждую секунду
+		CommitInterval: time.Second,      // Коммитим оффсеты каждую секунду
 		StartOffset:    kafka.LastOffset, // Начинаем с последнего сообщения
 		// Автокоммит отключен - будем коммитить вручную
 		ReadBackoffMin: 100 * time.Millisecond,
@@ -65,7 +65,7 @@ func (c *Consumer) Stop() error {
 
 	c.stopped = true
 	close(c.stopChan)
-	
+
 	return c.reader.Close()
 }
 
@@ -134,8 +134,8 @@ func NewProducer(config ProducerConfig) *Producer {
 		Addr:         kafka.TCP(config.Brokers...),
 		Topic:        config.Topic,
 		Balancer:     &kafka.LeastBytes{}, // Балансировщик
-		RequiredAcks: kafka.RequireAll,     // Ждем подтверждения от всех реплик
-		Async:        false,                // Синхронная отправка
+		RequiredAcks: kafka.RequireAll,    // Ждем подтверждения от всех реплик
+		Async:        false,               // Синхронная отправка
 		Completion: func(messages []kafka.Message, err error) {
 			// Callback для обработки результата отправки
 			if err != nil {

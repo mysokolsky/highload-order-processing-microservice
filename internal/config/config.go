@@ -117,7 +117,7 @@ func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
 	}
-	fmt.Println("ЛАЖА!!!!!!!")
+	fmt.Printf("%s: ЛАЖА!!!!!!!\n", key)
 	return defaultValue
 }
 
