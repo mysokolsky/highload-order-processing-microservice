@@ -1,5 +1,5 @@
 # ======= Этап 1: Сборка приложения =======
-FROM golang:1.23.3 AS builder
+FROM golang:1.24.0 AS builder
 
 # Устанавливаем wget для healthcheck
 RUN apt-get update && apt-get install -y wget && rm -rf /var/lib/apt/lists/*

@@ -24,13 +24,13 @@ type StatsResponse struct {
 func (s *Server) handleGetOrder(w http.ResponseWriter, r *http.Request) {
 	orderUID := chi.URLParam(r, "order_uid")
 	if orderUID == "" {
-		s.sendError(w, "order_uid parameter is required", http.StatusBadRequest)
+		s.sendError(w, "order_uid не хватает", http.StatusBadRequest)
 		return
 	}
 
 	// Проверяем валидность order_uid
 	if !isValidOrderUID(orderUID) {
-		s.sendError(w, "invalid order_uid format", http.StatusBadRequest)
+		s.sendError(w, "неверный order_uid", http.StatusBadRequest)
 		return
 	}
 
@@ -38,10 +38,10 @@ func (s *Server) handleGetOrder(w http.ResponseWriter, r *http.Request) {
 	order, err := s.repository.GetOrder(r.Context(), orderUID)
 	if err != nil {
 		if err == orders.ErrOrderNotFound {
-			s.sendError(w, "order not found", http.StatusNotFound)
+			s.sendError(w, "заказ не найден", http.StatusNotFound)
 			return
 		}
-		s.sendError(w, "internal server error", http.StatusInternalServerError)
+		s.sendError(w, "внутренняя ошибка сервера", http.StatusInternalServerError)
 		return
 	}
 
@@ -412,7 +412,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 // handleStats возвращает статистику сервиса
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	stats := StatsResponse{
-		Message: "Service is running",
+		Message: "Сервер работает",
 	}
 
 	s.sendJSON(w, stats)
@@ -424,7 +424,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sendJSON(w http.ResponseWriter, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(data); err != nil {
-		http.Error(w, "Failed to encode JSON", http.StatusInternalServerError)
+		http.Error(w, "Невозможно собрать JSON", http.StatusInternalServerError)
 	}
 }
 

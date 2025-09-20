@@ -29,17 +29,17 @@ func main() {
 	// Загружаем конфигурацию
 	cfg, err := config.Load()
 	if err != nil {
-		fmt.Printf("Failed to load config: %v\n", err)
+		fmt.Printf("Невозможно загрузить конфигурацию: %v\n", err)
 		os.Exit(1)
 	}
 
 	// Валидируем конфигурацию
 	if err := cfg.Validate(); err != nil {
-		fmt.Printf("Invalid config: %v\n", err)
+		fmt.Printf("Неверная конфигурация: %v\n", err)
 		os.Exit(1)
 	}
 
-	fmt.Printf("Starting demo-service with config: %s\n", cfg.String())
+	fmt.Printf("Запускаем сервисы с конфигурацией: %s\n", cfg.String())
 
 	// Применяем флаги командной строки
 	if *cacheSize > 0 {
@@ -61,16 +61,16 @@ func main() {
 
 	pool, err := db.Connect(ctx, dbConfig)
 	if err != nil {
-		fmt.Printf("Failed to connect to database: %v\n", err)
+		fmt.Printf("Невозможно подключиться к базе данных: %v\n", err)
 		os.Exit(1)
 	}
 	defer db.Close(pool)
 
-	fmt.Println("✅ Connected to PostgreSQL")
+	fmt.Println("✅ Успешно подключились к PostgreSQL")
 
 	// Проверяем здоровье базы данных
 	if err := db.HealthCheck(ctx, pool); err != nil {
-		fmt.Printf("Database health check failed: %v\n", err)
+		fmt.Printf("Проблемы с базой данных: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -81,32 +81,32 @@ func main() {
 	var orderRepo orders.OrderRepository = postgresRepo
 
 	if *nocache {
-		fmt.Println("🚫 Cache disabled")
+		fmt.Println("Кеш отключен!")
 	} else {
-		fmt.Printf("💾 Initializing LRU cache with size: %d\n", cfg.CacheSize)
+		fmt.Printf("Инициализируем LRU кеш размером: %d\n", cfg.CacheSize)
 
 		cacheRepo, err := cache.NewCacheRepo(cfg.CacheSize, postgresRepo)
 		if err != nil {
-			fmt.Printf("Failed to create cache: %v\n", err)
-			fmt.Println("⚠️ Running without cache")
+			fmt.Printf("Невозможно создать кеш: %v\n", err)
+			fmt.Println("⚠️ Запускаем программу без кеша!")
 		} else {
 			orderRepo = cacheRepo
 			defer cacheRepo.Close()
 
 			// Предварительная загрузка кеша (если не указан флаг emptycache)
 			if !*emptycache {
-				fmt.Println("🔄 Pre-loading cache from database...")
+				fmt.Println("🔄 Загружаем кеш из базы данных...")
 				if err := cacheRepo.PreloadCache(ctx, cfg.CacheSize); err != nil {
-					fmt.Printf("Warning: failed to preload cache: %v\n", err)
+					fmt.Printf("Внимане! Ошибка загрузки кеша из базы: %v\n", err)
 				} else {
-					fmt.Println("✅ Cache pre-loaded from database")
+					fmt.Println("✅ Кэш успешно загружен из базы данных!")
 				}
 			}
 		}
 	}
 
 	// Создаем Kafka consumer
-	fmt.Println("🔌 Connecting to Kafka...")
+	fmt.Println("Подключаемся к Кафке...")
 
 	kafkaConfig := kafka.ConsumerConfig{
 		Brokers:  cfg.KafkaBrokers,
@@ -125,7 +125,7 @@ func main() {
 	go func() {
 		consumer.Start(ctx)
 
-		fmt.Printf("✅ Kafka consumer started (topic: %s, group: %s)\n", cfg.KafkaTopic, cfg.KafkaGroupID)
+		fmt.Printf("✅ Кафка получатель запущен (topic: %s, group: %s)\n", cfg.KafkaTopic, cfg.KafkaGroupID)
 
 		for {
 			select {
@@ -133,7 +133,7 @@ func main() {
 				return
 			case orderData := <-consumer.Orders():
 				if err := processOrder(ctx, orderData, validator, orderRepo); err != nil {
-					fmt.Printf("❌ Failed to process order: %v\n", err)
+					fmt.Printf("❌ Не удалось обработать заказ: %v\n", err)
 				}
 			case err := <-consumer.Errors():
 				if err != nil {
@@ -156,13 +156,12 @@ func main() {
 	// Запускаем HTTP сервер в отдельной горутине
 	go func() {
 		if err := httpServer.Start(); err != nil {
-			fmt.Printf("❌ HTTP server error: %v\n", err)
+			fmt.Printf("❌ Ошибка сервера: %v\n", err)
 		}
 	}()
 
-	fmt.Printf("🚀 HTTP server started on port %s\n", cfg.AppPort)
-	fmt.Printf("🌐 Web interface: http://localhost:%s\n", cfg.AppPort)
-	fmt.Printf("📡 API endpoint: http://localhost:%s/order/{order_uid}\n", cfg.AppPort)
+	fmt.Printf("🚀 HTTP сервер стартовал на порту %s\n", cfg.AppPort)
+	fmt.Printf("🌐 Web интерфейс доступа к заказам: http://localhost:%s\n", cfg.AppPort)
 
 	// Ожидаем сигнал для завершения
 	<-ctx.Done()
@@ -175,15 +174,15 @@ func main() {
 
 	// Останавливаем Kafka consumer
 	if err := consumer.Stop(); err != nil {
-		fmt.Printf("⚠️ Error stopping Kafka consumer: %v\n", err)
+		fmt.Printf("⚠️ Ошибка остановки Кафки получателя: %v\n", err)
 	}
 
 	// Останавливаем HTTP сервер
 	if err := httpServer.Stop(shutdownCtx); err != nil {
-		fmt.Printf("⚠️ Error stopping HTTP server: %v\n", err)
+		fmt.Printf("⚠️ Ошибка остановки сервера: %v\n", err)
 	}
 
-	fmt.Println("✅ Application stopped")
+	fmt.Println("✅ Программа остановлена!")
 }
 
 // processOrder обрабатывает заказ из Kafka
@@ -206,7 +205,7 @@ func processOrder(ctx context.Context, orderData []byte, validator *orders.Order
 	}
 
 	if exists {
-		fmt.Printf("ℹ️ Order %s already exists, updating\n", order.OrderUID)
+		fmt.Printf("Заказ %s уже существует! Обновляем!\n", order.OrderUID)
 		if err := repo.UpdateOrder(ctx, &order); err != nil {
 			return fmt.Errorf("failed to update order: %w", err)
 		}
@@ -216,6 +215,6 @@ func processOrder(ctx context.Context, orderData []byte, validator *orders.Order
 		}
 	}
 
-	fmt.Printf("✅ Processed order: %s\n", order.OrderUID)
+	fmt.Printf("✅ Заказ успешно внесён в базу: %s\n", order.OrderUID)
 	return nil
 }

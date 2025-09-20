@@ -97,12 +97,12 @@ COMMENT ON TABLE delivery IS 'Информация о доставке зака�
 COMMENT ON TABLE payment IS 'Информация об оплате заказа';
 COMMENT ON TABLE items IS 'Товары в заказе';
 
--- Создаем процедуру для обновления last_activity
-CREATE OR REPLACE FUNCTION update_last_activity(p_order_uid VARCHAR(32))
-RETURNS VOID AS $$
-BEGIN
-    UPDATE orders 
-    SET last_activity = NOW() 
-    WHERE order_uid = p_order_uid;
-END;
-$$ LANGUAGE plpgsql;
+-- -- Создаем процедуру для обновления last_activity
+-- CREATE OR REPLACE FUNCTION update_last_activity(p_order_uid VARCHAR(32))
+-- RETURNS VOID AS $$
+-- BEGIN
+--     UPDATE orders 
+--     SET last_activity = NOW() 
+--     WHERE order_uid = p_order_uid;
+-- END;
+-- $$ LANGUAGE plpgsql;

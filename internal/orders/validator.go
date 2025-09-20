@@ -3,7 +3,6 @@ package orders
 import (
 	"regexp"
 	"strings"
-	// "time"
 	"fmt"
 	"strconv"
 
@@ -34,6 +33,11 @@ func NewValidator() *OrderValidator {
 
 // ValidateOrder проверяет весь заказ и исправляет вычисляемые поля
 func (ov *OrderValidator) ValidateOrder(order *Order) error {
+	// КРИТИЧНО: Проверяем наличие обязательных структур ДО исправления полей
+	if err := ov.validateRequiredStructures(order); err != nil {
+		return err
+	}
+
 	// Исправляем и пересчитываем поля
 	ov.fixCalculatedFields(order)
 
@@ -50,8 +54,44 @@ func (ov *OrderValidator) ValidateOrder(order *Order) error {
 	return nil
 }
 
+// validateRequiredStructures проверяет наличие обязательных вложенных структур
+func (ov *OrderValidator) validateRequiredStructures(order *Order) error {
+	// Проверяем что Delivery не пустой
+	if order.Delivery.Name == "" || order.Delivery.Phone == "" || 
+	   order.Delivery.City == "" || order.Delivery.Address == "" || 
+	   order.Delivery.Region == "" {
+		return NewValidationError("delivery", "delivery information is required and cannot be empty")
+	}
+
+	// Проверяем что Payment не пустой
+	if order.Payment.Transaction == "" || order.Payment.Currency == "" || 
+	   order.Payment.Provider == "" {
+		return NewValidationError("payment", "payment information is required and cannot be empty")
+	}
+
+	// Проверяем что есть хотя бы один товар
+	if len(order.Items) == 0 {
+		return NewValidationError("items", "at least one item is required")
+	}
+
+	// Проверяем что все товары имеют обязательные поля
+	for i, item := range order.Items {
+		if item.ChrtID == 0 || item.TrackNumber == "" || item.NmID == 0 {
+			return NewValidationError(fmt.Sprintf("items[%d]", i), "item missing required fields (chrt_id, track_number, nm_id)")
+		}
+	}
+
+	return nil
+}
+
 // fixCalculatedFields исправляет вычисляемые поля
 func (ov *OrderValidator) fixCalculatedFields(order *Order) {
+	// Устанавливаем OrderUID в связанных структурах
+	order.Delivery.OrderUID = order.OrderUID
+	for i := range order.Items {
+		order.Items[i].OrderUID = order.OrderUID
+	}
+
 	// Форматируем имя
 	if order.Delivery.Name != "" {
 		order.Delivery.Name = formatProperName(order.Delivery.Name)
@@ -64,7 +104,7 @@ func (ov *OrderValidator) fixCalculatedFields(order *Order) {
 
 	// Пересчитываем goods_total если оно равно нулю
 	if order.Payment.GoodsTotal.IsZero() && !order.Payment.Amount.IsZero() && !order.Payment.DeliveryCost.IsZero() {
-		order.Payment.GoodsTotal = order.Payment.Amount.Sub(order.Payment.DeliveryCost)
+		order.Payment.GoodsTotal = order.Payment.Amount.Sub(order.Payment.DeliveryCost).Sub(order.Payment.CustomFee)
 	}
 
 	// Пересчитываем total_price для каждого товара
@@ -76,6 +116,11 @@ func (ov *OrderValidator) fixCalculatedFields(order *Order) {
 		}
 		// Устанавливаем track_number как в заказе
 		item.TrackNumber = order.TrackNumber
+	}
+
+	// Пересчитываем общую сумму если нужно
+	if order.Payment.Amount.IsZero() {
+		order.Payment.Amount = order.Payment.DeliveryCost.Add(order.Payment.GoodsTotal).Add(order.Payment.CustomFee)
 	}
 }
 
@@ -93,15 +138,13 @@ func (ov *OrderValidator) validateBusinessRules(order *Order) error {
 		}
 	}
 
-	// Проверяем что есть хотя бы один товар
-	if len(order.Items) == 0 {
-		return NewValidationError("items", "at least one item is required")
-	}
-
-	// Проверяем суммы
+	// Проверяем суммы (с допуском на погрешность decimal)
 	if !order.Payment.Amount.IsZero() {
 		expected := order.Payment.DeliveryCost.Add(order.Payment.GoodsTotal).Add(order.Payment.CustomFee)
-		if !order.Payment.Amount.Equal(expected) {
+		// Используем малую погрешность для сравнения decimal
+		diff := order.Payment.Amount.Sub(expected).Abs()
+		tolerance := decimal.NewFromFloat(0.01) // 1 копейка допуск
+		if diff.GreaterThan(tolerance) {
 			return NewValidationError("payment.amount",
 				fmt.Sprintf("must equal delivery_cost + goods_total + custom_fee (expected %s, got %s)",
 					expected.String(), order.Payment.Amount.String()))

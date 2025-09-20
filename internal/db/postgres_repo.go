@@ -4,12 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	// "time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	// "github.com/shopspring/decimal"
-
+	
 	"demo-service/internal/orders"
 )
 
@@ -30,11 +28,11 @@ func (r *PostgresRepo) UpsertOrder(ctx context.Context, order *orders.Order) err
 	if err != nil {
 		return fmt.Errorf("failed to check order existence: %w", err)
 	}
-
+	
 	if exists {
 		return r.UpdateOrder(ctx, order)
 	}
-
+	
 	return r.insertOrder(ctx, order)
 }
 
@@ -45,14 +43,14 @@ func (r *PostgresRepo) insertOrder(ctx context.Context, order *orders.Order) err
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer tx.Rollback(ctx) // Автоматический rollback если не будет Commit
 
 	// Сохраняем основной заказ
 	if err := r.saveOrderMain(ctx, tx, order); err != nil {
 		return fmt.Errorf("failed to save order: %w", err)
 	}
 
-	// Сохраняем доставку
+	// Сохраняем доставку - ВАЖНО: проверяем что структура валидна
 	if err := r.saveDelivery(ctx, tx, order); err != nil {
 		return fmt.Errorf("failed to save delivery: %w", err)
 	}
@@ -67,7 +65,7 @@ func (r *PostgresRepo) insertOrder(ctx context.Context, order *orders.Order) err
 		return fmt.Errorf("failed to save items: %w", err)
 	}
 
-	// Коммитим транзакцию
+	// Коммитим транзакцию только если все прошло успешно
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
@@ -118,8 +116,7 @@ func (r *PostgresRepo) GetOrder(ctx context.Context, orderUID string) (*orders.O
 
 // UpdateOrder обновляет существующий заказ
 func (r *PostgresRepo) UpdateOrder(ctx context.Context, order *orders.Order) error {
-	// Для простоты реализуем как удаление + вставку
-	// В реальном проекте лучше делать UPDATE для каждой таблицы
+	// Для простоты реализуем как удаление + вставку в одной транзакции
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
@@ -206,26 +203,39 @@ func (r *PostgresRepo) saveOrderMain(ctx context.Context, tx pgx.Tx, order *orde
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
 	`,
 		order.OrderUID, order.TrackNumber, order.Entry, order.Locale,
-		order.InternalSign, order.CustomerID, order.DeliveryService,
+		order.InternalSign, order.CustomerID, order.DeliveryService, 
 		order.ShardKey, order.SmID, order.DateCreated, order.OofShard,
 	)
 	return err
 }
 
 func (r *PostgresRepo) saveDelivery(ctx context.Context, tx pgx.Tx, order *orders.Order) error {
+	// КРИТИЧНО: Проверяем что у нас есть данные о доставке
+	if order.Delivery.Name == "" || order.Delivery.Phone == "" || 
+	   order.Delivery.City == "" || order.Delivery.Address == "" ||
+	   order.Delivery.Region == "" {
+		return fmt.Errorf("delivery data is incomplete: missing required fields")
+	}
+
 	_, err := tx.Exec(ctx, `
 		INSERT INTO delivery (
 			order_uid, name, phone, zip, city, address, region, email
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	`,
 		order.OrderUID, order.Delivery.Name, order.Delivery.Phone,
-		order.Delivery.Zip, order.Delivery.City, order.Delivery.Address,
+		order.Delivery.Zip, order.Delivery.City, order.Delivery.Address, 
 		order.Delivery.Region, order.Delivery.Email,
 	)
 	return err
 }
 
 func (r *PostgresRepo) savePayment(ctx context.Context, tx pgx.Tx, order *orders.Order) error {
+	// КРИТИЧНО: Проверяем что у нас есть данные об оплате
+	if order.Payment.Transaction == "" || order.Payment.Currency == "" ||
+	   order.Payment.Provider == "" {
+		return fmt.Errorf("payment data is incomplete: missing required fields")
+	}
+
 	_, err := tx.Exec(ctx, `
 		INSERT INTO payment (
 			transaction, request_id, currency, provider, amount,
@@ -234,14 +244,24 @@ func (r *PostgresRepo) savePayment(ctx context.Context, tx pgx.Tx, order *orders
 	`,
 		order.Payment.Transaction, order.Payment.RequestID,
 		order.Payment.Currency, order.Payment.Provider, order.Payment.Amount,
-		order.Payment.PaymentDT, order.Payment.Bank, order.Payment.DeliveryCost,
+		order.Payment.PaymentDT, order.Payment.Bank, order.Payment.DeliveryCost, 
 		order.Payment.GoodsTotal, order.Payment.CustomFee,
 	)
 	return err
 }
 
 func (r *PostgresRepo) saveItems(ctx context.Context, tx pgx.Tx, order *orders.Order) error {
-	for _, item := range order.Items {
+	// КРИТИЧНО: Проверяем что у нас есть товары
+	if len(order.Items) == 0 {
+		return fmt.Errorf("no items provided for order")
+	}
+
+	for i, item := range order.Items {
+		// Проверяем обязательные поля товара
+		if item.ChrtID == 0 || item.TrackNumber == "" || item.NmID == 0 {
+			return fmt.Errorf("item %d is incomplete: missing required fields", i)
+		}
+
 		_, err := tx.Exec(ctx, `
 			INSERT INTO items (
 				order_uid, chrt_id, track_number, price, rid, name,
@@ -249,11 +269,11 @@ func (r *PostgresRepo) saveItems(ctx context.Context, tx pgx.Tx, order *orders.O
 			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		`,
 			order.OrderUID, item.ChrtID, item.TrackNumber, item.Price,
-			item.Rid, item.Name, item.Sale, item.Size, item.TotalPrice,
+			item.Rid, item.Name, item.Sale, item.Size, item.TotalPrice, 
 			item.NmID, item.Brand, item.Status,
 		)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to save item %d: %w", i, err)
 		}
 	}
 	return nil
@@ -263,7 +283,7 @@ func (r *PostgresRepo) saveItems(ctx context.Context, tx pgx.Tx, order *orders.O
 
 func (r *PostgresRepo) getDelivery(ctx context.Context, orderUID string, delivery *orders.Delivery) error {
 	var zip, email sql.NullString
-
+	
 	err := r.pool.QueryRow(ctx, `
 		SELECT name, phone, zip, city, address, region, email
 		FROM delivery WHERE order_uid = $1

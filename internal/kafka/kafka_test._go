@@ -1,0 +1,337 @@
+// kafka_test.go
+package kafka
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"testing"
+	"time"
+
+	"demo-service/internal/orders"
+
+	kafkago "github.com/segmentio/kafka-go"
+	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
+	kafkatc "github.com/testcontainers/testcontainers-go/modules/kafka"
+	"github.com/testcontainers/testcontainers-go/wait"
+)
+
+var (
+	testBroker string
+	cleanupFn  func()
+)
+
+// TestMain поднимает Kafka контейнер один раз для всех тестов
+func TestMain(m *testing.M) {
+	ctx := context.Background()
+
+	kafkaContainer, err := kafkatc.Run(ctx,
+		"confluentinc/confluent-local:7.5.0",
+		testcontainers.WithWaitStrategy(
+			wait.ForLog("started (kafka.server.KafkaServer)").
+				WithStartupTimeout(60*time.Second),
+		),
+	)
+	if err != nil {
+		panic(fmt.Sprintf("failed to start kafka container: %v", err))
+	}
+
+	// Получаем брокер
+	brokers, err := kafkaContainer.Brokers(ctx)
+	if err != nil {
+		panic(fmt.Sprintf("failed to get brokers: %v", err))
+	}
+	testBroker = brokers[0]
+
+	// Создаём топик test-orders
+	conn, err := kafkago.Dial("tcp", testBroker)
+	if err != nil {
+		panic(err)
+	}
+	controller, err := conn.Controller()
+	if err != nil {
+		panic(err)
+	}
+	_ = conn.Close()
+
+	controllerConn, err := kafkago.Dial("tcp", net.JoinHostPort(controller.Host, fmt.Sprintf("%d", controller.Port)))
+	if err != nil {
+		panic(err)
+	}
+	topicConfigs := []kafkago.TopicConfig{
+		{
+			Topic:             "test-orders",
+			NumPartitions:     3,
+			ReplicationFactor: 1,
+		},
+	}
+	if err := controllerConn.CreateTopics(topicConfigs...); err != nil {
+		panic(err)
+	}
+	_ = controllerConn.Close()
+
+	// cleanup
+	cleanupFn = func() {
+		_ = kafkaContainer.Terminate(ctx)
+	}
+
+	// Запускаем тесты
+	code := m.Run()
+
+	// Чистим за собой
+	cleanupFn()
+
+	os.Exit(code)
+}
+
+func createTestOrder(orderUID string) *orders.Order {
+	return &orders.Order{
+		OrderUID:    orderUID,
+		TrackNumber: "TEST123",
+		Entry:       "WBIL",
+		Locale:      "en",
+		DateCreated: time.Now(),
+		Delivery: orders.Delivery{
+			Name:    "Test User",
+			Phone:   "+1234567890",
+			City:    "Test City",
+			Address: "Test Address",
+			Region:  "Test Region",
+		},
+		Payment: orders.Payment{
+			Transaction:  orderUID,
+			Currency:     "USD",
+			Provider:     "test",
+			Amount:       decimal.NewFromInt(100),
+			PaymentDT:    time.Now().Unix(),
+			DeliveryCost: decimal.NewFromInt(50),
+			GoodsTotal:   decimal.NewFromInt(50),
+			CustomFee:    decimal.Zero,
+		},
+		Items: []orders.Item{
+			{
+				ChrtID:      12345,
+				TrackNumber: "TEST123",
+				Price:       decimal.NewFromInt(50),
+				Sale:        0,
+				TotalPrice:  decimal.NewFromInt(50),
+				NmID:        67890,
+				Status:      200,
+			},
+		},
+	}
+}
+
+func TestProducer_SendOrder(t *testing.T) {
+	config := ProducerConfig{
+		Brokers: []string{testBroker},
+		Topic:   "test-orders",
+	}
+	producer := NewProducer(config)
+	defer producer.Close()
+
+	ctx := context.Background()
+	order := createTestOrder("test123")
+
+	err := producer.SendOrder(ctx, order)
+	require.NoError(t, err)
+
+	reader := kafkago.NewReader(kafkago.ReaderConfig{
+		Brokers:   []string{testBroker},
+		Topic:     "test-orders",
+		GroupID:   "test-consumer",
+		Partition: 0,
+		MinBytes:  1,
+		MaxBytes:  10e6,
+	})
+	defer reader.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	msg, err := reader.ReadMessage(ctx)
+	require.NoError(t, err)
+
+	var receivedOrder orders.Order
+	err = json.Unmarshal(msg.Value, &receivedOrder)
+	require.NoError(t, err)
+	assert.Equal(t, order.OrderUID, receivedOrder.OrderUID)
+}
+
+func TestConsumer_ConsumeOrders(t *testing.T) {
+	writer := kafkago.NewWriter(kafkago.WriterConfig{
+		Brokers:  []string{testBroker},
+		Topic:    "test-orders",
+		Balancer: &kafkago.LeastBytes{},
+	})
+
+	order := createTestOrder("test456")
+	orderData, err := json.Marshal(order)
+	require.NoError(t, err)
+
+	err = writer.WriteMessages(context.Background(), kafkago.Message{Value: orderData})
+	require.NoError(t, err)
+	writer.Close()
+
+	config := ConsumerConfig{
+		Brokers:  []string{testBroker},
+		Topic:    "test-orders",
+		GroupID:  "test-group",
+		MinBytes: 1,
+		MaxBytes: 10e6,
+	}
+	consumer := NewConsumer(config)
+	defer consumer.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	consumer.Start(ctx)
+
+	select {
+	case orderData := <-consumer.Orders():
+		var receivedOrder orders.Order
+		err = json.Unmarshal(orderData, &receivedOrder)
+		require.NoError(t, err)
+		assert.Equal(t, order.OrderUID, receivedOrder.OrderUID)
+
+	case err := <-consumer.Errors():
+		if err != nil {
+			t.Fatalf("Consumer error: %v", err)
+		}
+
+	case <-ctx.Done():
+		t.Fatal("Timeout waiting for message")
+	}
+}
+
+func TestConsumer_MultipleMessages(t *testing.T) {
+	writer := kafkago.NewWriter(kafkago.WriterConfig{
+		Brokers:  []string{testBroker},
+		Topic:    "test-orders",
+		Balancer: &kafkago.LeastBytes{},
+	})
+
+	ordersList := []*orders.Order{
+		createTestOrder("order1"),
+		createTestOrder("order2"),
+		createTestOrder("order3"),
+	}
+	var messages []kafkago.Message
+	for _, o := range ordersList {
+		data, err := json.Marshal(o)
+		require.NoError(t, err)
+		messages = append(messages, kafkago.Message{Value: data})
+	}
+	err := writer.WriteMessages(context.Background(), messages...)
+	require.NoError(t, err)
+	writer.Close()
+
+	config := ConsumerConfig{
+		Brokers:  []string{testBroker},
+		Topic:    "test-orders",
+		GroupID:  "test-group-multi",
+		MinBytes: 1,
+		MaxBytes: 10e6,
+	}
+	consumer := NewConsumer(config)
+	defer consumer.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	consumer.Start(ctx)
+
+	var receivedOrders []orders.Order
+	expectedCount := len(ordersList)
+
+	for len(receivedOrders) < expectedCount {
+		select {
+		case data := <-consumer.Orders():
+			var o orders.Order
+			err = json.Unmarshal(data, &o)
+			require.NoError(t, err)
+			receivedOrders = append(receivedOrders, o)
+
+		case err := <-consumer.Errors():
+			if err != nil {
+				t.Fatalf("Consumer error: %v", err)
+			}
+
+		case <-ctx.Done():
+			t.Fatalf("Timeout waiting for messages. Got %d/%d", len(receivedOrders), expectedCount)
+		}
+	}
+
+	assert.Len(t, receivedOrders, expectedCount)
+}
+
+func TestConsumer_ErrorHandling(t *testing.T) {
+	config := ConsumerConfig{
+		Brokers:  []string{"invalid:9092"},
+		Topic:    "test-orders",
+		GroupID:  "test-error-group",
+		MinBytes: 1,
+		MaxBytes: 10e6,
+	}
+	consumer := NewConsumer(config)
+	defer consumer.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	consumer.Start(ctx)
+
+	select {
+	case err := <-consumer.Errors():
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to fetch message")
+
+	case <-ctx.Done():
+		t.Fatal("Expected error but got timeout")
+	}
+}
+
+func TestHealthCheck(t *testing.T) {
+	ctx := context.Background()
+
+	err := HealthCheck(ctx, []string{testBroker})
+	assert.NoError(t, err)
+
+	err = HealthCheck(ctx, []string{"invalid:9092"})
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to dial")
+}
+
+func TestProducer_Close(t *testing.T) {
+	config := ProducerConfig{
+		Brokers: []string{testBroker},
+		Topic:   "test-orders",
+	}
+	producer := NewProducer(config)
+	err := producer.Close()
+	assert.NoError(t, err)
+}
+
+func TestConsumer_Stop(t *testing.T) {
+	config := ConsumerConfig{
+		Brokers:  []string{testBroker},
+		Topic:    "test-orders",
+		GroupID:  "test-stop-group",
+		MinBytes: 1,
+		MaxBytes: 10e6,
+	}
+	consumer := NewConsumer(config)
+
+	ctx := context.Background()
+	consumer.Start(ctx)
+
+	err := consumer.Stop()
+	assert.NoError(t, err)
+
+	err = consumer.Stop()
+	assert.NoError(t, err)
+}

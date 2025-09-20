@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"time"
 
+	"demo-service/internal/orders"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
-	"demo-service/internal/orders"
 )
 
 // Server представляет HTTP сервер
@@ -33,7 +33,7 @@ func NewServer(cfg Config, repo orders.OrderRepository) *Server {
 	}
 
 	s.setupRoutes()
-	
+
 	s.httpServer = &http.Server{
 		Addr:         ":" + cfg.Port,
 		Handler:      s.router,
@@ -62,11 +62,11 @@ func (s *Server) setupRoutes() {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Accept, Content-Type, Content-Length, Accept-Encoding, Authorization")
-			
+
 			if r.Method == "OPTIONS" {
 				return
 			}
-			
+
 			next.ServeHTTP(w, r)
 		})
 	})
@@ -91,17 +91,17 @@ func (s *Server) setupRoutes() {
 
 // Start запускает сервер
 func (s *Server) Start() error {
-	fmt.Printf("Starting HTTP server on port %s\n", s.httpServer.Addr)
-	
+	fmt.Printf("Запускаем HTTP сервер на порту %s\n", s.httpServer.Addr)
+
 	if err := s.httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return fmt.Errorf("failed to start server: %w", err)
 	}
-	
+
 	return nil
 }
 
 // Stop останавливает сервер
 func (s *Server) Stop(ctx context.Context) error {
-	fmt.Println("Stopping HTTP server...")
+	fmt.Println("Останавливаем сервер...")
 	return s.httpServer.Shutdown(ctx)
 }

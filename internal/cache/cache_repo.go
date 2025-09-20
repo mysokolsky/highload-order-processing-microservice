@@ -2,11 +2,11 @@ package cache
 
 import (
 	"context"
-	"errors"
-	"time"
-
 	"demo-service/internal/orders"
+	"errors"
 	lru "github.com/hashicorp/golang-lru/v2"
+	log "github.com/mysokolsky/gologen"
+	"time"
 )
 
 // Cache представляет кеш заказов
@@ -23,7 +23,7 @@ func (c *Cache) Size() uint {
 // newCache создает новый кеш
 func newCache(size int) (*Cache, error) {
 	if size <= 0 {
-		return nil, errors.New("cache size must be positive")
+		return nil, errors.New("Кеш должен быть > 0")
 	}
 
 	c, err := lru.New[string, *orders.Order](size)
@@ -90,12 +90,11 @@ func (cr *CacheRepo) GetOrder(ctx context.Context, orderUID string) (*orders.Ord
 		case cr.updateOrdersCh <- updateOrderTime{UID: orderUID, TS: time.Now()}:
 		default:
 			// Канал переполнен, пропускаем обновление
-			// В реальном приложении здесь можно логировать предупреждение
 		}
 		return order, nil
 	}
 
-	// 2) Если нет в кеше → идем в базу
+	// 2) Если нет в кеше,  идем в базу
 	order, err := cr.next.GetOrder(ctx, orderUID)
 	if err != nil {
 		return nil, err
@@ -159,7 +158,7 @@ func (cr *CacheRepo) processLastActivityUpdates() {
 
 		if err := cr.next.UpdateLastActivity(ctx, update.UID); err != nil {
 			// В реальном приложении здесь был бы логгер
-			// log.Warn("Failed to update last_activity", "uid", update.UID, "error", err)
+			log.Warn("Невозможно обновить last_activity, uid %v, error %v", update.UID, err)
 		}
 
 		cancel()

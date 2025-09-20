@@ -18,7 +18,7 @@ type Consumer struct {
 	stopped   bool
 }
 
-// ConsumerConfig конфигурация consumer'а
+// ConsumerConfig конфигурация consumer
 type ConsumerConfig struct {
 	Brokers  []string
 	Topic    string

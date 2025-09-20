@@ -30,17 +30,17 @@ func main() {
 
 	// Используем cfg.KafkaBrokers
 	producerConfig := kafka.ProducerConfig{
-		Brokers: cfg.KafkaBrokers, // ✅ тут уже []string
+		Brokers: cfg.KafkaBrokers,
 		Topic:   cfg.KafkaTopic,
 	}
 
-	log.Printf("Producer config: %+v\n", producerConfig)
+	log.Printf("Конфигурация генератора заказов: %+v\n", producerConfig)
 
 	producer := kafka.NewProducer(producerConfig)
 	defer producer.Close()
 
-	fmt.Println("🎲 Starting test order generator...")
-	fmt.Println("Press Ctrl+C to stop")
+	fmt.Println("🎲 Запускаем генератор заказов...")
+	fmt.Println("Нажмите Ctrl+C для остановки...")
 
 	ctx := context.Background()
 
@@ -57,9 +57,9 @@ func main() {
 			order := generateTestOrder(rng)
 
 			if err := producer.SendOrder(ctx, order); err != nil {
-				log.Printf("❌ Failed to send order: %v", err)
+				log.Printf("❌ Генератор не может отправить заказ: %v", err)
 			} else {
-				fmt.Printf("✅ Sent order: %s\n", order.OrderUID)
+				fmt.Printf("✅ Генератор успешно отправил заказ: %s\n", order.OrderUID)
 			}
 		}
 	}
